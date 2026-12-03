@@ -28,9 +28,10 @@ let visualHue = 180;
 let visualScale = 1.0;
 
 let practiceNotes = [];
+let handImg;
 
 async function setup() {
-    createCanvas(800, 600);
+    createCanvas(windowWidth, windowHeight);
 
     songs = await Promise.all([ 
         loadSound(trackData[0].file), 
@@ -40,6 +41,12 @@ async function setup() {
  
     amplitudeMeter = new p5.Amplitude(); 
     fft = new p5.FFT(32);
+
+    handImg = await loadImage('assets/axon');
+}
+
+function windowResized() { 
+    resizeCanvas(windowWidth, windowHeight); 
 }
 
 function startTrack(index) { 
@@ -233,101 +240,60 @@ function drawAxonTutorial() {
     
     textAlign(CENTER, CENTER); 
     fill(255, 220, 0); 
-    textSize(26); 
+    textSize(width > 600 ? 28 : 22); // Responsive text size
     text("🪩 HAND POSITION: A, S, D, F 🪩", width / 2, 50); 
     
-    let startX = width / 2 - 130; 
-    let keyY = height / 2 + 20; 
+    // Draw your reference hand image in the center 
+    if (handImg) { 
+        imageMode(CENTER); 
+        let displayW = width * 0.38; // Uses 38% of screen width 
+        let displayH = displayW * (handImg.height / handImg.width); // Preserves aspect ratio! 
+        image(handImg, width / 2, height / 2 - 10, displayW, displayH); 
+    }
+
+    // Dynamic key box placement centered on screen 
     let keyLabels = ['A', 'S', 'D', 'F']; 
-    
-    // Draw Keyboard Plate & Key Caps 
-    stroke(0, 255, 200, 180); 
-    strokeWeight(2); 
-    fill(20, 15, 45); 
-    rect(startX - 30, keyY - 40, 320, 90, 15); // Outer Keyboard Box 
-  
+    let spacing = min(width * 0.1, 80); // Scales spacing with screen width 
+    let activeIndex = floor((frameCount / 25) % 4);
+
     for (let i = 0; i < 4; i++) { 
-        let kX = startX + i * 70; 
-        
-        // Staggered finger tapping motion 
-        let tapOffset = (floor((frameCount / 30) % 4) === i) ? 5 : 0; 
-        
-        // Key Cap Box 
-        if (tapOffset > 0) { 
-            fill(255, 0, 150); // Active key glow 
-        } else { 
-            fill(40, 30, 80); // Idle key 
-        } 
+        let keyX = width / 2 + (i - 1.5) * spacing; 
+        let isTapping = (activeIndex === i); 
+        let baseY = height / 2 + 130; 
+        let pressOffset = isTapping ? 6 : 0; 
+        let currentY = baseY + pressOffset; 
+
+        // Keycap Box 
         stroke(0, 255, 200); 
         strokeWeight(2); 
-        rect(kX - 25, keyY - 25 + tapOffset, 50, 50, 8); 
-        
-        // Key Label Text 
+        if (isTapping) { 
+            fill(255, 0, 150); // Active pink glow 
+        } else { 
+            fill(30, 20, 60); // Idle key box 
+        } 
+        rect(keyX - 22, currentY - 22, 44, 44, 8);
+
+        // Key Letter 
         noStroke(); 
         fill(255); 
-        textSize(22); 
-        text(keyLabels[i], kX, keyY + tapOffset); 
-    } 
+        textSize(20); 
+        text(keyLabels[i], keyX, currentY); 
+        
+        // Pulsing Touch Point Circle 
+        if (isTapping) { 
+            fill(255, 255, 255, 200); 
+            stroke(255, 0, 150); 
+            strokeWeight(3); 
+            ellipse(keyX, currentY - 32, 18, 18); 
+        } 
+    }
     
-    // Draw Top-Down Glowing Line Art Hand Outline 
-    push(); 
-    translate(width / 2 - 25, height / 2 + 160); // Position Wrist at bottom center 
-    stroke(255, 230); // Pure white vector line 
-    strokeWeight(3); 
-    noFill(); 
-    
-    // Active finger animation offset 
-    let activeIndex = floor((frameCount / 30) % 4); 
-    let fA = (activeIndex === 0) ? 6 : 0; // Pinky (A) 
-    let fS = (activeIndex === 1) ? 6 : 0; // Ring (S) 
-    let fD = (activeIndex === 2) ? 6 : 0; // Middle (D) 
-    let fF = (activeIndex === 3) ? 6 : 0; // Index (F) 
-    
-    beginShape(); 
-    // Left Wrist Edge 
-    curveVertex(-70, 120); 
-    curveVertex(-70, 120);
-    curveVertex(-70, 100); 
-    
-    // Pinky Finger (Over 'A' key) 
-    curveVertex(-85, 20); 
-    curveVertex(-80, -110 + fA); // Tip of Pinky 
-    curveVertex(-65, -110 + fA); 
-    curveVertex(-55, 0); 
-    
-    // Ring Finger (Over 'S' key) 
-    curveVertex(-45, -135 + fS); // Tip of Ring 
-    curveVertex(-30, -135 + fS); 
-    curveVertex(-20, -10); 
-    
-    // Middle Finger (Over 'D' key) 
-    curveVertex(-10, -145 + fD); // Tip of Middle 
-    curveVertex(5, -145 + fD); 
-    curveVertex(15, -10); 
-    
-    // Index Finger (Over 'F' key) 
-    curveVertex(25, -130 + fF); // Tip of Index 
-    curveVertex(40, -130 + fF); 
-    curveVertex(50, 20); 
-    
-    // Thumb (Angled out) 
-    curveVertex(75, 40); 
-    curveVertex(90, 70); 
-    curveVertex(70, 90); 
-    
-    // Right Wrist Edge 
-    curveVertex(50, 100); 
-    curveVertex(50, 120); 
-    curveVertex(50, 120);
-    endShape(); 
-    pop(); 
-    
-    // Instruction Text 
-    noStroke();
+    // Instructions 
+    noStroke(); 
     fill(200, 240, 255); 
     textSize(18); 
     text("Rest your left hand on A, S, D, and F! \n Press ANY KEY to open Practice Sandbox ➔", width / 2, height - 45); 
-    pop(); 
+    pop();
 }
 
 function drawPracticeTutorial(level) { 
