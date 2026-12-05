@@ -2,7 +2,15 @@ let songs = [];
 let amplitudeMeter; 
 let fft;
 let cachedWavePixels = []; // Cache background shapes for high performance
-let videoSurvive;
+let videoGimme, videoWoman, videoSurvive; 
+let videos = [];
+
+// Custom visual thresholds for each song [Gimme, Woman, Survive] 
+let trackSettings = [ 
+    { threshold: 45, dim: 0.35, gridSize: 24 }, // Gimme: High cutoff to fix lag + extra dimming 
+    { threshold: 35, dim: 0.52, gridSize: 20 }, // Woman: Medium cutoff + dimmed background 
+    { threshold: 20, dim: 0.70, gridSize: 16 } // Survive: Original settings (already dark) 
+];
 
 // Define custom timing & settings for each track 
 let trackData = [ 
@@ -47,12 +55,24 @@ async function setup() {
 
     handImg = await loadImage('assets/axon');
 
-    // Create offscreen video element (small buffer for fast performance) 
+    // Create offscreen video element (small buffer for fast performance)
+    videoGimme = createVideo(['assets/gimme_video.mp4']); 
+    videoGimme.size(80, 60); 
+    videoGimme.hide(); 
+    videoGimme.volume(0); 
+    
+    videoWoman = createVideo(['assets/woman_video.mp4']); 
+    videoWoman.size(80, 60); 
+    videoWoman.hide(); 
+    videoWoman.volume(0); 
+
     videoSurvive = createVideo(['assets/survive_video.mp4']); 
     videoSurvive.size(80, 60); 
     videoSurvive.hide(); // Hide raw HTML video element 
-    videoSurvive.loop(); 
     videoSurvive.volume(0); // Mute video audio so song audio plays
+
+    // Match array index to your song list! 
+    videos = [videoGimme, videoWoman, videoSurvive]; 
 }
 
 function windowResized() { 
@@ -81,10 +101,15 @@ function startTrack(index) {
     activeRipple.active = false;
     generateBeatSchedule(); 
 
-    // RESET BACKGROUND VIDEO HERE! 
-    if (videoSurvive) { 
-        videoSurvive.time(0); // Rewinds video to 0 seconds 
-        videoSurvive.loop(); // Starts video playback from the beginning 
+    // SWITCH VIDEO BACKGROUND FOR THIS TRACK 
+    for (let v of videos) { 
+        if (v) v.pause(); // Pause all other videos 
+    } 
+    
+    let currentVideo = videos[currentTrackIndex]; 
+    if (currentVideo) { 
+        currentVideo.time(0); // Rewind active video to 0s 
+        currentVideo.loop(); // Start active video looping 
     }
 
     userStartAudio(); 
@@ -507,35 +532,43 @@ function drawLanesAndNotes(level, t, phaseTitle, targetTime) {
 
 function drawVideoWaveformBackground() { 
     background(10, 8, 20); 
+
+    // Declare currentVideo at the top so the entire function can see it! 
+    let currentVideo = (videos && videos.length > 0) ? videos[currentTrackIndex] : null; 
+    // If no video is available yet, stop early to avoid crashing draw() 
+    if (!currentVideo) return;
     
     // Get waveform array (-1 to 1) 
     let wave = fft.waveform(); 
+
+    // Grab settings for the active track 
+    let config = trackSettings[currentTrackIndex] || { threshold: 25, dim: 0.5 };
     
     /// Only process pixels every 2nd frame to keep notes lag-free at 60 FPS! 
-    if (frameCount % 2 === 0 && videoSurvive) {
-        videoSurvive.loadPixels(); 
+    if (frameCount % 2 === 0 && currentVideo.width > 0) {
+        currentVideo.loadPixels(); 
         cachedWavePixels = []; // Reset frame cache
         
-        if (videoSurvive.pixels.length > 0) { 
-            let gridSize = 16; // Resolution of circular pixel grid 
+        if (currentVideo.pixels && currentVideo.pixels.length > 0) {
+            let gridSize = config.gridSize; 
             
             for (let y = 0; y < height; y += gridSize) { 
                 for (let x = 0; x < width; x += gridSize) {
                     
                     // Map screen coordinates back to small video pixel space 
-                    let vidX = floor(map(x, 0, width, 0, videoSurvive.width)); 
-                    let vidY = floor(map(y, 0, height, 0, videoSurvive.height)); 
-                    let pixelIndex = (vidY * videoSurvive.width + vidX) * 4; 
+                    let vidX = floor(map(x, 0, width, 0, currentVideo.width)); 
+                    let vidY = floor(map(y, 0, height, 0, currentVideo.height)); 
+                    let pixelIndex = (vidY * currentVideo.width + vidX) * 4; 
                     
-                    let r = videoSurvive.pixels[pixelIndex]; 
-                    let g = videoSurvive.pixels[pixelIndex + 1]; 
-                    let b = videoSurvive.pixels[pixelIndex + 2]; 
+                    let r = currentVideo.pixels[pixelIndex]; 
+                    let g = currentVideo.pixels[pixelIndex + 1]; 
+                    let b = currentVideo.pixels[pixelIndex + 2]; 
                     
                     // Grayscale brightness with boosted contrast 
                     let brightnessVal = (r + g + b) / 3; 
                     
-                    // Skip dark pixels to save thousands of shape calls! 
-                    if (brightnessVal < 20) continue;
+                    // Skip pixels based on this track's custom threshold! 
+                    if (brightnessVal < config.threshold) continue;
                     
                     // Determine corresponding waveform height for this column (X) 
                     let waveIndex = floor(map(x, 0, width, 0, wave.length)); 
@@ -562,7 +595,7 @@ function drawVideoWaveformBackground() {
             fill(255, 0, 180); // Neon wave highlight 
             rect(p.x, p.y, 14, 14, 3); 
         } else { 
-            fill(p.bright * 0.7); // Video pixel 
+            fill(p.bright * config.dim); 
             rect(p.x, p.y, 13, 13, 2); 
         } 
     }
