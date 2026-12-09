@@ -1,0 +1,729 @@
+let songs = [];
+let amplitudeMeter; 
+let fft;
+let cachedWavePixels = []; // Cache background shapes for high performance
+let videoGimme, videoWoman, videoSurvive; 
+let videos = [];
+
+// Custom visual thresholds for each song [Gimme, Woman, Survive] 
+let trackSettings = [ 
+    { threshold: 45, dim: 0.48, gridSize: 28 }, // Gimme: High cutoff to fix lag + extra dimming (24 px)
+    { threshold: 35, dim: 0.62, gridSize: 24 }, // Woman: Medium cutoff + dimmed background (20 px)
+    { threshold: 20, dim: 0.70, gridSize: 24 } // Survive: Original settings (already dark) (16 px)
+];
+
+// Define custom timing & settings for each track 
+let trackData = [ 
+    { title: "Gimme! Gimme! Gimme!", file: "assets/gimme.mp3", bpm: 120, offset: 1.1, p1End: 17.5, totalEnd: 38 }, 
+    { title: "More Than A Woman", file: "assets/woman.mp3", bpm: 128, offset: 0.8, p1End: 9, totalEnd: 30 }, 
+    { title: "I Will Survive", file: "assets/survive.mp3", bpm: 110, offset: 1.5, p1End: 23, totalEnd: 40 } 
+];
+
+let currentTrackIndex = 0; 
+let song;
+
+let notes = []; 
+let noteSchedule = [];
+let lanes = ['a', 's', 'd', 'f']; 
+let score = 0;
+let gameState = 'title'; // 'start', 'playing', 'paused'
+
+let songStartTime = 0; // Tracks start time in milliseconds 
+let pauseOffset = 0; // Tracks paused time duration
+
+let activeRippleP1 = { x: 0, active: false, size: 0 };
+let activeRipple = { x: 0, active: false, size: 0 }; // Visual burst for Phase 2
+
+let visualHue = 180; 
+let visualScale = 1.0;
+
+let practiceNotes = [];
+let handImg;
+
+async function setup() {
+    createCanvas(windowWidth, windowHeight);
+
+    songs = await Promise.all([ 
+        loadSound(trackData[0].file), 
+        loadSound(trackData[1].file), 
+        loadSound(trackData[2].file) 
+    ]);
+ 
+    amplitudeMeter = new p5.Amplitude(); 
+    // fft = new p5.FFT(32);
+    fft = new p5.FFT(64);
+
+    handImg = await loadImage('assets/axon');
+
+    // Create offscreen video element (small buffer for fast performance)
+    videoGimme = createVideo(['assets/gimme_video.mp4']); 
+    videoGimme.size(80, 60); 
+    videoGimme.hide(); 
+    videoGimme.volume(0); 
+    
+    videoWoman = createVideo(['assets/woman_video.mp4']); 
+    videoWoman.size(80, 60); 
+    videoWoman.hide(); 
+    videoWoman.volume(0); 
+
+    videoSurvive = createVideo(['assets/survive_video.mp4']); 
+    videoSurvive.size(80, 60); 
+    videoSurvive.hide(); // Hide raw HTML video element 
+    videoSurvive.volume(0); // Mute video audio so song audio plays
+
+    // Match array index to your song list! 
+    videos = [videoGimme, videoWoman, videoSurvive]; 
+}
+
+function windowResized() { 
+    resizeCanvas(windowWidth, windowHeight); 
+}
+
+function startTrack(index) { 
+    if (song && song.isPlaying()) { 
+        song.stop(); 
+    }
+    
+    currentTrackIndex = index; 
+    song = songs[currentTrackIndex]; 
+    song.amp(0.8); 
+    
+    // Connect analyzer to selected song 
+    song.connect(amplitudeMeter); 
+    song.connect(fft); 
+    
+    // Reset game state and generate track-specific beat schedule 
+    score = 0; 
+    notes = []; 
+    visualScale = 1.0; 
+    visualHue = 180;
+    activeRippleP1.active = false; 
+    activeRipple.active = false;
+    generateBeatSchedule(); 
+
+    // SWITCH VIDEO BACKGROUND FOR THIS TRACK 
+    for (let v of videos) { 
+        if (v) v.pause(); // Pause all other videos 
+    } 
+    
+    let currentVideo = videos[currentTrackIndex]; 
+    if (currentVideo) { 
+        currentVideo.time(0); // Rewind active video to 0s 
+        currentVideo.loop(); // Start active video looping 
+    }
+
+    userStartAudio(); 
+    song.play(); 
+    songStartTime = millis(); 
+    gameState = 'playing';
+}
+
+function generateBeatSchedule() { 
+    noteSchedule = []; 
+    let track = trackData[currentTrackIndex]; 
+    let beatInterval = 60 / track.bpm; 
+    
+    for (let t = track.offset; t < track.totalEnd; t += beatInterval) { 
+        let laneChoice = floor(random(4)); 
+        noteSchedule.push({ time: t, lane: laneChoice }); 
+    } 
+}
+
+function draw() {
+    let track = trackData[currentTrackIndex]; 
+    let level = amplitudeMeter ? amplitudeMeter.getLevel() : 0; 
+    let t = (gameState === 'playing' && song && song.isPlaying()) ? (millis() - songStartTime) / 1000 : 0; 
+    
+    background(15, 15, 30);
+
+    // Smoothly decay visual pulse & slowly drift base color 
+    visualScale = lerp(visualScale, 1.0, 0.05); 
+    visualHue = (visualHue + 0.2) % 360;
+
+    // Title Screen: 70s Disco Ball Effect 
+    if (gameState === 'title') { 
+        drawDiscoBall(); 
+        drawTitleScreen(); 
+        return; 
+    } 
+
+   if (gameState === 'tutorial_axon') { 
+        drawAxonTutorial(); 
+        return; 
+    } 
+
+    if (gameState === 'tutorial_practice') { 
+        drawPracticeTutorial(level); 
+        return; 
+    }
+    
+    // Song Selection Screen 
+    if (gameState === 'select') { 
+        drawDiscoBall(); 
+        drawSongSelectionScreen(); 
+        return; 
+    }
+
+    // Centered Radial FFT Visualizer (Synesthetic Background Layer) 
+    if (fft && (gameState === 'playing' || gameState === 'paused')) { 
+        let spectrum = fft.analyze(); 
+        drawVideoWaveformBackground();
+    }
+
+    // Spawn notes from noteSchedule based on song time 
+    updateNoteSpawning(t);
+
+    // Explicit State Switcher 
+    if (gameState === 'paused') { 
+        drawPauseOverlay(); 
+    } else if (gameState === 'playing') { 
+        if (t < track.p1End) { 
+            drawKeyboardPhase1(level, t, track); 
+        } else if (t >= track.p1End && t <= track.totalEnd) { 
+            drawKeyboardPhase2(level, t, track); 
+        } else { 
+            gameState = 'score'; 
+        }
+    } else if (gameState === 'score') { 
+        drawScoreScreen();
+    } 
+}
+
+function drawDiscoBall() { 
+    push(); 
+    translate(width / 2, 120); 
+    
+    // Soft outer glow 
+    fill(255, 255, 255, 15); 
+    noStroke(); 
+    circle(0, 0, 180 + sin(frameCount * 0.05) * 10); 
+    
+    // Main ball body 
+    fill(180, 190, 210, 60); 
+    stroke(255, 100); 
+    strokeWeight(1); 
+    circle(0, 0, 140);
+
+    // Rotating specular facets 
+    let t = frameCount * 0.02; 
+    for (let x = -60; x <= 60; x += 20) { 
+        for (let y = -60; y <= 60; y += 20) { 
+            if (dist(0, 0, x, y) < 65) { 
+                let spark = sin(t + x + y) * 120 + 135; 
+                fill(spark, spark, 255, 80); 
+                rect(x - 6, y - 6, 12, 12, 2); 
+            } 
+        } 
+    } 
+    
+    pop(); 
+}
+
+function drawTitleScreen() { 
+    fill(0, 160); 
+    rect(0, 0, width, height); 
+    textAlign(CENTER, CENTER); 
+    fill(255, 220, 0); 
+    textSize(36); 
+    text("✨ WELCOME TO 70s KEYBOARD DISCO ✨", width / 2, height / 2 - 20); 
+
+    fill(200, 240, 255); 
+    textSize(20); 
+    text("Press ANY KEY to Start", width / 2, height / 2 + 50); 
+}
+
+function drawAxonTutorial() { 
+    push(); 
+    fill(10, 8, 20, 220); 
+    rect(0, 0, width, height); 
+    
+    textAlign(CENTER, CENTER); 
+    fill(255, 220, 0); 
+    textSize(width > 600 ? 28 : 22); // Responsive text size
+    text("🪩 HAND POSITION: A, S, D, F 🪩", width / 2, 50); 
+    
+    // Draw your reference hand image in the center 
+    if (handImg) { 
+        imageMode(CENTER); 
+        let displayW = width * 0.38; // Uses 38% of screen width 
+        let displayH = displayW * (handImg.height / handImg.width); // Preserves aspect ratio! 
+        image(handImg, width / 2, height / 2 - 10, displayW, displayH); 
+    }
+
+    // Dynamic key box placement centered on screen 
+    let keyLabels = ['A', 'S', 'D', 'F']; 
+    let spacing = min(width * 0.1, 80); // Scales spacing with screen width 
+    let activeIndex = floor((frameCount / 25) % 4);
+
+    for (let i = 0; i < 4; i++) { 
+        let keyX = width / 2 + (i - 1.5) * spacing; 
+        let isTapping = (activeIndex === i); 
+        let baseY = height / 2 + 130; 
+        let pressOffset = isTapping ? 6 : 0; 
+        let currentY = baseY + pressOffset; 
+
+        // Keycap Box 
+        stroke(0, 255, 200); 
+        strokeWeight(2); 
+        if (isTapping) { 
+            fill(255, 0, 150); // Active pink glow 
+        } else { 
+            fill(30, 20, 60); // Idle key box 
+        } 
+        rect(keyX - 22, currentY - 22, 44, 44, 8);
+
+        // Key Letter 
+        noStroke(); 
+        fill(255); 
+        textSize(20); 
+        text(keyLabels[i], keyX, currentY); 
+        
+        // Pulsing Touch Point Circle 
+        if (isTapping) { 
+            fill(255, 255, 255, 200); 
+            stroke(255, 0, 150); 
+            strokeWeight(3); 
+            ellipse(keyX, currentY - 32, 18, 18); 
+        } 
+    }
+    
+    // Instructions 
+    noStroke(); 
+    fill(200, 240, 255); 
+    textSize(18); 
+    text("Rest your left hand on A, S, D, and F! \n Press ANY KEY to open Practice Sandbox ➔", width / 2, height - 45); 
+    pop();
+}
+
+function drawPracticeTutorial(level) { 
+    push(); 
+    // Background setup 
+    fill(10, 8, 20, 200); 
+    rect(0, 0, width, height); 
+
+    textAlign(CENTER, CENTER); 
+    fill(0, 255, 200); 
+    textSize(22); 
+    text("🎯 PRACTICE SANDBOX: Try pressing A, S, D, and F!", width / 2, 40); 
+    
+    let targetY = height - 90; 
+    let keyLabels = ['A', 'S', 'D', 'F']; 
+    let keyCodes = [65, 83, 68, 70]; 
+    
+    // Spawn slow practice notes periodically 
+    if (frameCount % 45 === 0) { 
+        practiceNotes.push({ lane: floor(random(4)), y: 80 }); 
+    } 
+    
+    // Draw Target Lines & Light Up Keys on Key Down 
+    for (let i = 0; i < 4; i++) { 
+        let laneX = (width / 5) * (i + 1); 
+        
+        // Check IF key is currently held down 
+        if (keyIsDown(keyCodes[i])) { 
+            fill(255, 0, 150, 220); // 💡 Pink Glow when pressed! 
+            stroke(255); 
+            strokeWeight(4); 
+        } else { 
+            fill(40, 30, 80, 160); // Idle State 
+            stroke(0, 255, 200, 150); 
+            strokeWeight(2); 
+        } 
+        
+        ellipse(laneX, targetY, 50, 50); 
+        
+        noStroke(); 
+        fill(255); 
+        textSize(20); 
+        text(keyLabels[i], laneX, targetY); 
+    } 
+    
+    // Move and draw practice notes 
+    for (let i = practiceNotes.length - 1; i >= 0; i--) { 
+        let n = practiceNotes[i]; 
+        let laneX = (width / 5) * (n.lane + 1); 
+        
+        fill(255, 220, 0); 
+        circle(laneX, n.y, 28); 
+        n.y += 3.5; // Slow practice speed 
+        
+        // Clear notes off screen 
+        if (n.y > height) { 
+            practiceNotes.splice(i, 1); 
+        } 
+    } 
+    
+    // Prompt to start main game 
+    fill(255); 
+    textSize(18); 
+    text("Press SPACEBAR when ready to Select Track! 🎶", width / 2, height - 35); 
+    pop(); 
+}
+
+function drawSongSelectionScreen() { 
+    fill(0, 160); 
+    rect(0, 0, width, height); 
+    textAlign(CENTER, CENTER); 
+    fill(255); 
+    textSize(28); 
+    text("🪩 SELECT YOUR TRACK 🪩", width / 2, 80);
+
+    // Draw 3 Interactive Buttons 
+    for (let i = 0; i < trackData.length; i++) { 
+        let btnY = 180 + i * 90; 
+        let isHovered = mouseX > width / 2 - 180 && mouseX < width / 2 + 180 && mouseY > btnY - 30 && mouseY < btnY + 30; 
+
+        // Button background 
+        stroke(255, 200); 
+        strokeWeight(2); 
+        fill(isHovered ? color(255, 0, 150, 200) : color(40, 30, 80, 180)); 
+        rect(width / 2 - 180, btnY - 30, 360, 60, 12); 
+
+        // Button text 
+        noStroke(); 
+        fill(255); 
+        textSize(18); 
+        text(`${trackData[i].title} (${trackData[i].bpm} BPM)`, width / 2, btnY); 
+    } 
+}
+
+function updateNoteSpawning(t) { 
+    if (gameState !== 'playing') return; 
+    
+    let targetY = height - 80; 
+    let speed = 6; 
+    
+    // Time in seconds for a note to travel from y=50 to targetY=520 
+    let travelTime = (targetY - 50) / (speed * 60); 
+    
+    for (let i = noteSchedule.length - 1; i >= 0; i--) { 
+        let item = noteSchedule[i]; 
+        if (t >= item.time - travelTime) { 
+            notes.push({ lane: item.lane, y: 50, speed: speed }); 
+            noteSchedule.splice(i, 1); // Remove spawned note from schedule 
+        } 
+    } 
+}
+
+function drawKeyboardPhase1(level, t, track) { 
+    drawLanesAndNotes(level, t, "PHASE 1: RHYTHMIC NOTES", track.p1End);
+
+    if (activeRippleP1.active) { 
+        push();
+        fill(255, 40); // Soft white inner glow 
+        stroke(255, 255); // Crisp pure white outline 
+        strokeWeight(3 + level * 6); // Bold line thickness 
+        ellipse(activeRippleP1.x, height - 80, activeRippleP1.size, activeRippleP1.size); 
+        
+        activeRippleP1.size += 5; // Slower growth so it lingers on screen 
+        if (activeRippleP1.size > 90) { 
+            activeRippleP1.active = false; 
+        } 
+        pop();
+    }
+}
+
+function drawKeyboardPhase2(level, t, track) { 
+    drawLanesAndNotes(level, t, "PHASE 2: NOTE BURST VISUALIZER", track.totalEnd);
+
+    // Render expanding key-triggered audio-reactive ripple 
+    if (activeRipple.active) { 
+        noFill(); 
+        stroke(255, 0, 180, 220); 
+        strokeWeight(4 + level * 30); 
+        ellipse(activeRipple.x, height - 80, activeRipple.size, activeRipple.size); 
+
+        activeRipple.size += 12; 
+        if (activeRipple.size > 250) { 
+            activeRipple.active = false; 
+        } 
+    }
+}
+
+function drawLanesAndNotes(level, t, phaseTitle, targetTime) { 
+    let targetY = height - 80; 
+    
+    // Top timer banner 
+    fill(0, 180); 
+    rect(0, 0, width, 50); 
+    fill(255, 220, 0); 
+    textAlign(CENTER, CENTER); 
+    textSize(18); 
+    let remaining = max(0, targetTime - t); 
+    text(`${phaseTitle} (${nf(max(0, remaining), 1, 1)}s remaining)`, width / 2, 25); 
+    
+    // Render lanes & target indicators 
+    for (let i = 0; i < lanes.length; i++) { 
+        let laneX = (width / 5) * (i + 1); 
+        stroke(255, 100); 
+        strokeWeight(2); 
+        line(laneX, 50, laneX, height); 
+
+        fill(100, 200, 255, 150); 
+        ellipse(laneX, targetY, 40 + level * 35); 
+
+        fill(255); 
+        noStroke(); 
+        textAlign(CENTER, CENTER); 
+        textSize(16); 
+        text(lanes[i].toUpperCase(), laneX, targetY); 
+    } 
+
+    // Move & draw active falling notes 
+    for (let i = notes.length - 1; i >= 0; i--) { 
+        let n = notes[i]; 
+        let laneX = (width / 5) * (n.lane + 1); 
+
+        fill(0, 255, 200); 
+        circle(laneX, n.y, 30); 
+        n.y += n.speed * (deltaTime / 16.66); 
+        if (n.y > height) { 
+            notes.splice(i, 1); 
+        } 
+    } 
+
+    fill(255); 
+    textSize(20); 
+    textAlign(LEFT, TOP); 
+    text("Score: " + score, 20, 60); 
+}
+
+function drawVideoWaveformBackground() { 
+    background(10, 8, 20); 
+
+    // Declare currentVideo at the top so the entire function can see it! 
+    let currentVideo = (videos && videos.length > 0) ? videos[currentTrackIndex] : null; 
+    // If no video is available yet, stop early to avoid crashing draw() 
+    if (!currentVideo) return;
+    
+    // Get waveform array (-1 to 1) 
+    let wave = fft.waveform(); 
+
+    // Grab settings for the active track 
+    let config = trackSettings[currentTrackIndex] || { threshold: 25, dim: 0.5 };
+
+    // CONNECT TO YOUR TRACKDATA ARRAY! 
+    let currentTrack = (typeof trackData !== 'undefined' && trackData) ? trackData[currentTrackIndex] : null; 
+    
+    // Safely grab phase timing (defaults to 30s if loading) 
+    let phase1EndTime = (currentTrack && currentTrack.p1End) ? currentTrack.p1End : 30; 
+    let currentTime = 0; 
+    if (song && song.isPlaying()) { 
+        currentTime = (typeof song.currentTime === 'number') ? song.currentTime : (millis() - songStartTime) / 1000; 
+    }
+    
+    // Single, clean Phase 2 color setup 
+    let isPhase2 = currentTime >= phase1EndTime; 
+    let themeColor = isPhase2 ? color(255, 0, 180) : color(255, 255, 255);
+    
+    /// Only process pixels every 2nd frame to keep notes lag-free at 60 FPS! 
+    if (frameCount % 2 === 0 && currentVideo.width > 0) {
+        currentVideo.loadPixels(); 
+        cachedWavePixels = []; // Reset frame cache
+        
+        if (currentVideo.pixels && currentVideo.pixels.length > 0) {
+            let gridSize = config.gridSize; 
+            
+            for (let y = 0; y < height; y += gridSize) { 
+                for (let x = 0; x < width; x += gridSize) {
+                    
+                    // Map screen coordinates back to small video pixel space 
+                    let vidX = floor(map(x, 0, width, 0, currentVideo.width)); 
+                    let vidY = floor(map(y, 0, height, 0, currentVideo.height)); 
+                    let pixelIndex = (vidY * currentVideo.width + vidX) * 4; 
+                    
+                    let r = currentVideo.pixels[pixelIndex]; 
+                    let g = currentVideo.pixels[pixelIndex + 1]; 
+                    let b = currentVideo.pixels[pixelIndex + 2]; 
+                    
+                    // Grayscale brightness with boosted contrast 
+                    let brightnessVal = (r + g + b) / 3; 
+                    
+                    // Skip pixels based on this track's custom threshold! 
+                    if (brightnessVal < config.threshold) continue;
+                    
+                    // Determine corresponding waveform height for this column (X) 
+                    let waveIndex = floor(map(x, 0, width, 0, wave.length)); 
+                    let targetWaveY = map(wave[waveIndex], -1, 1, height * 0.25, height * 0.75); 
+                    
+                    // Check if this grid node is near the waveform height 
+                    let isWavePixel = abs(y - targetWaveY) < gridSize * 1.2; 
+
+                    // Pre-calculate disco light wave math HERE so render stays fast! 
+                    let dR = map(sin(frameCount * 0.06 + x * 0.01), -1, 1, 100, 255); 
+                    let dG = map(sin(frameCount * 0.06 + y * 0.01 + 2), -1, 1, 40, 220); 
+                    let dB = map(cos(frameCount * 0.06 + (x + y) * 0.005), -1, 1, 140, 255);
+                    
+                    cachedWavePixels.push({ 
+                        x: x, 
+                        y: y, 
+                        isWave: isWavePixel, 
+                        bright: brightnessVal,
+                        discoR: dR, 
+                        discoG: dG, 
+                        discoB: dB 
+                    }); 
+                } 
+            } 
+        }
+    }   
+    
+    // Render tiles with dynamic Phase 2 pink hue 
+    noStroke(); 
+    for (let i = 0; i < cachedWavePixels.length; i++) { 
+        let p = cachedWavePixels[i]; 
+        
+        if (p.isWave) { 
+            fill(themeColor); 
+            rect(p.x, p.y, 14, 14, 3); 
+        } else { 
+            let bValNorm = (p.bright / 255) * config.dim; 
+            
+            if (isPhase2) { 
+                // Fast disco fill using cached color channels! 
+                fill(p.discoR * bValNorm, p.discoG * bValNorm, p.discoB * bValNorm); 
+            } else { 
+                fill(p.bright * config.dim); 
+            } 
+            rect(p.x, p.y, 13, 13, 2);
+        } 
+    }
+}
+
+function drawPauseOverlay() { 
+    push();
+    fill(0, 150); 
+    rect(0, 0, width, height); 
+
+    noStroke();
+    fill(255); 
+    textAlign(CENTER, CENTER); 
+    textSize(36); 
+    text("⏸ GAME PAUSED ⏸ \n Press SPACE to Resume", width / 2, height / 2); 
+    pop();
+}
+
+function drawScoreScreen() { 
+    fill(0, 200); 
+    rect(0, 0, width, height); 
+    fill(255); 
+    textAlign(CENTER, CENTER); 
+    textSize(32); 
+    text(`🎉 STAGE COMPLETE! 🎉 \n Final Score: ${score}`, width / 2, height / 2); 
+
+    // Return Button 
+    let btnY = height / 2 + 50; 
+    let isHovered = mouseX > width / 2 - 140 && mouseX < width / 2 + 140 && mouseY > btnY - 25 && mouseY < btnY + 25; 
+    
+    stroke(255); 
+    strokeWeight(2); 
+    fill(isHovered ? color(0, 200, 255) : color(60, 40, 100)); 
+    rect(width / 2 - 140, btnY - 25, 280, 50, 10); 
+    
+    noStroke(); 
+    fill(255); 
+    textSize(18); 
+    text("🔄 CHOOSE ANOTHER SONG", width / 2, btnY);
+}
+
+function mousePressed() { 
+    userStartAudio(); // Unlocks the suspended audio context! 
+    if (song && !song.isPlaying()) { 
+        song.play(); 
+    }
+
+    // Handle Song Menu Clicks 
+    if (gameState === 'select') { 
+        for (let i = 0; i < trackData.length; i++) { 
+            let btnY = 180 + i * 90; 
+            if (mouseX > width / 2 - 180 && mouseX < width / 2 + 180 && mouseY > btnY - 30 && mouseY < btnY + 30) { 
+                startTrack(i); 
+                return; 
+            } 
+        } 
+    } 
+    
+    // Handle Return to Menu Click on Score Screen 
+    if (gameState === 'score') { 
+        let btnY = height / 2 + 50; 
+        if (mouseX > width / 2 - 140 && mouseX < width / 2 + 140 && mouseY > btnY - 25 && mouseY < btnY + 25) { 
+            if (song && song.isPlaying()) song.stop(); 
+            gameState = 'select'; 
+        } 
+    } 
+}
+
+function keyPressed() { 
+    // Title Screen: Any key advances to Song Selection 
+    if (gameState === 'title') { 
+        gameState = 'tutorial_axon'; 
+        return; 
+    } 
+
+    if (gameState === 'tutorial_axon') { 
+        gameState = 'tutorial_practice'; 
+        return; 
+    } 
+    
+    if (gameState === 'tutorial_practice' && key === ' ') { 
+        gameState = 'select'; 
+        return; 
+    }
+    
+    // Toggle Pause Feature 
+    if (key === ' ') { 
+        userStartAudio();
+        
+        if (gameState === 'playing') { 
+            song.pause(); 
+            pauseOffset = millis() - songStartTime; 
+            gameState = 'paused'; 
+        } else if (gameState === 'paused') { 
+            song.play(); 
+            songStartTime = millis() - pauseOffset; 
+            gameState = 'playing'; 
+        }
+        return; 
+    } 
+    
+    // Process key hits during Phase 1 
+    if (gameState === 'playing' && song && song.isPlaying()) { 
+        let track = trackData[currentTrackIndex];
+        let t = (millis() - songStartTime) / 1000; 
+        let targetY = height - 80;
+        
+        // Phase 1: Key hits on falling notes (0 to 18s) 
+        for (let i = notes.length - 1; i >= 0; i--) { 
+            let n = notes[i]; 
+            let matchedKey = lanes[n.lane]; 
+
+            if (key.toLowerCase() === matchedKey && abs(n.y - targetY) < 30) { 
+                score += 10; 
+
+                // Pulse background spectrum scale and shift hue on hit 
+                visualScale += 0.25; 
+                visualHue = (visualHue + 25) % 360; 
+                
+                // ⚪ PHASE 1 TRIGGER: Activates white ripple during 0s to p1End 
+                if (t < track.p1End) { 
+                    activeRippleP1 = { 
+                        x: (width / 5) * (n.lane + 1), 
+                        active: true, 
+                        size: 15 
+                    }; 
+                } 
+                
+                // 🌸 PHASE 2 TRIGGER: Activates pink burst during p1End to totalEnd 
+                else if (t >= track.p1End && t <= track.totalEnd) { 
+                    activeRipple = { 
+                        x: (width / 5) * (n.lane + 1), 
+                        active: true, 
+                        size: 20 
+                    }; 
+                }
+                
+                notes.splice(i, 1);
+            } 
+        }
+    } 
+}

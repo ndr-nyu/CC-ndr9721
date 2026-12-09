@@ -7,14 +7,14 @@ let videos = [];
 
 // Custom visual thresholds for each song [Gimme, Woman, Survive] 
 let trackSettings = [ 
-    { threshold: 45, dim: 0.35, gridSize: 24 }, // Gimme: High cutoff to fix lag + extra dimming 
-    { threshold: 35, dim: 0.52, gridSize: 20 }, // Woman: Medium cutoff + dimmed background 
+    { threshold: 45, dim: 0.38, gridSize: 20 }, // Gimme: High cutoff to fix lag + extra dimming 
+    { threshold: 35, dim: 0.57, gridSize: 18 }, // Woman: Medium cutoff + dimmed background 
     { threshold: 20, dim: 0.70, gridSize: 16 } // Survive: Original settings (already dark) 
 ];
 
 // Define custom timing & settings for each track 
 let trackData = [ 
-    { title: "Gimme! Gimme! Gimme!", file: "assets/gimme.mp3", bpm: 120, offset: 1.1, p1End: 18, totalEnd: 34 }, 
+    { title: "Gimme! Gimme! Gimme!", file: "assets/gimme.mp3", bpm: 120, offset: 1.1, p1End: 17.5, totalEnd: 38 }, 
     { title: "More Than A Woman", file: "assets/woman.mp3", bpm: 128, offset: 0.8, p1End: 9, totalEnd: 30 }, 
     { title: "I Will Survive", file: "assets/survive.mp3", bpm: 110, offset: 1.5, p1End: 23, totalEnd: 40 } 
 ];
@@ -39,9 +39,11 @@ let visualScale = 1.0;
 
 let practiceNotes = [];
 let handImg;
+let bgBuffer; // Global offscreen background layer
 
 async function setup() {
     createCanvas(windowWidth, windowHeight);
+    bgBuffer = createGraphics(width, height); // Create offscreen graphics layer
 
     songs = await Promise.all([ 
         loadSound(trackData[0].file), 
@@ -188,48 +190,6 @@ function draw() {
         drawScoreScreen();
     } 
 }
-
-// function drawRadialFFT(spectrum, level) { 
-//     push(); 
-//     // Center visualizer directly in middle of screen behind rhythm lanes 
-//     translate(width / 2, height / 2 - 20); 
-//     colorMode(HSB, 360, 100, 100, 100); 
-//     let numPoints = spectrum.length; 
-//     let baseRadius = (70 + level * 90) * visualScale; 
-
-//     // Expanding Concentric Audio Rings (Pulse to Loudness Beats) 
-//     noFill(); 
-//     for (let r = 1; r <= 3; r++) { 
-//         let ringSize = baseRadius * (0.6 + r * 0.45) + (level * 80 * r); 
-//         let ringAlpha = map(level, 0, 0.5, 20, 80) / r; 
-//         stroke((visualHue + r * 20) % 360, 80, 100, ringAlpha); 
-//         strokeWeight(2 + level * 5); 
-//         circle(0, 0, ringSize); 
-//     }
-    
-//     // Soft Glowing Core 
-//     fill(visualHue, 70, 95, 25); 
-//     noStroke(); 
-//     circle(0, 0, baseRadius * 1.6);
-
-//     // Dramatic Radial Frequency Bars 
-//     for (let i = 0; i < numPoints; i++) { 
-//         let angle = map(i, 0, numPoints, 0, TWO_PI); 
-//         // Dramatic height mapping reacting to sound & visualScale 
-//         let ampLen = map(spectrum[i], 0, 255, 15, 180) * visualScale; 
-
-//         let x1 = baseRadius * cos(angle); 
-//         let y1 = baseRadius * sin(angle); 
-//         let x2 = (baseRadius + ampLen) * cos(angle); 
-//         let y2 = (baseRadius + ampLen) * sin(angle); 
-
-//         let rayHue = (visualHue + i * (360 / numPoints)) % 360; 
-//         stroke(rayHue, 85, 100, 75); 
-//         strokeWeight(5 + level * 8); 
-//         line(x1, y1, x2, y2); 
-//     } 
-//     pop(); 
-// }
 
 function drawDiscoBall() { 
     push(); 
@@ -470,6 +430,7 @@ function drawKeyboardPhase2(level, t, track) {
 
     // Render expanding key-triggered audio-reactive ripple 
     if (activeRipple.active) { 
+        push();
         noFill(); 
         stroke(255, 0, 180, 220); 
         strokeWeight(4 + level * 30); 
@@ -479,6 +440,7 @@ function drawKeyboardPhase2(level, t, track) {
         if (activeRipple.size > 250) { 
             activeRipple.active = false; 
         } 
+        pop();
     }
 }
 
@@ -543,13 +505,29 @@ function drawVideoWaveformBackground() {
 
     // Grab settings for the active track 
     let config = trackSettings[currentTrackIndex] || { threshold: 25, dim: 0.5 };
+
+    // CONNECT TO YOUR TRACKDATA ARRAY! 
+    let currentTrack = (typeof trackData !== 'undefined' && trackData) ? trackData[currentTrackIndex] : null; 
+    
+    // Safely grab phase timing (defaults to 30s if loading) 
+    let phase1EndTime = (currentTrack && currentTrack.p1End) ? currentTrack.p1End : 30; 
+    let currentTime = 0; 
+    if (song && song.isPlaying()) { 
+        currentTime = (typeof song.currentTime === 'number') ? song.currentTime : (millis() - songStartTime) / 1000; 
+    }
+    
+    // Single, clean Phase 2 color setup 
+    let isPhase2 = currentTime >= phase1EndTime; 
+    let themeColor = isPhase2 ? color(255, 0, 180) : color(255, 255, 255);
     
     /// Only process pixels every 2nd frame to keep notes lag-free at 60 FPS! 
     if (frameCount % 2 === 0 && currentVideo.width > 0) {
         currentVideo.loadPixels(); 
-        cachedWavePixels = []; // Reset frame cache
+        // cachedWavePixels = []; // Reset frame cache
         
         if (currentVideo.pixels && currentVideo.pixels.length > 0) {
+            bgBuffer.background(10, 8, 20); // Clear offscreen layer 
+            bgBuffer.noStroke();
             let gridSize = config.gridSize; 
             
             for (let y = 0; y < height; y += gridSize) { 
@@ -576,29 +554,36 @@ function drawVideoWaveformBackground() {
                     
                     // Check if this grid node is near the waveform height 
                     let isWavePixel = abs(y - targetWaveY) < gridSize * 1.2; 
-                    
-                    cachedWavePixels.push({ 
-                        x: x, 
-                        y: y, 
-                        isWave: isWavePixel, 
-                        bright: brightnessVal 
-                    }); 
+
+                    let bValNorm = (brightnessVal / 255) * config.dim;
+
+                    // DRAW DIRECTLY ONTO THE bgBuffer LAYER 
+                    if (isWavePixel) { 
+                        if (isPhase2) { 
+                            bgBuffer.fill(255, 0, 180); // Phase 2 Hot Pink Waveform 
+                        } else { 
+                            bgBuffer.fill(255, 255, 255); // Phase 1 Crisp White Waveform 
+                        } 
+                        bgBuffer.rect(x, y, gridSize - 2, gridSize - 2, 3); 
+                    } else { 
+                        if (isPhase2) { 
+                            // Disco Lights on Offscreen Buffer 
+                            let dR = map(sin(frameCount * 0.06 + x * 0.01), -1, 1, 100, 255); 
+                            let dG = map(sin(frameCount * 0.06 + y * 0.01 + 2), -1, 1, 40, 220); 
+                            let dB = map(cos(frameCount * 0.06 + (x + y) * 0.005), -1, 1, 140, 255); 
+                            bgBuffer.fill(dR * bValNorm, dG * bValNorm, dB * bValNorm); 
+                        } else { 
+                            bgBuffer.fill(brightnessVal * config.dim); 
+                        } 
+                        bgBuffer.rect(x, y, gridSize - 3, gridSize - 3, 2);
+                    }
                 } 
             } 
         }
-    }  
+    }   
     
-    // Render cached background shapes efficiently 
-    noStroke(); 
-    for (let i = 0; i < cachedWavePixels.length; i++) { 
-        let p = cachedWavePixels[i]; if (p.isWave) { 
-            fill(255, 0, 180); // Neon wave highlight 
-            rect(p.x, p.y, 14, 14, 3); 
-        } else { 
-            fill(p.bright * config.dim); 
-            rect(p.x, p.y, 13, 13, 2); 
-        } 
-    }
+    // STAMP THE PRE-RENDERED BUFFER ONTO SCREEN (1 single draw call = 60 FPS!)
+    image(bgBuffer, 0, 0);
 }
 
 function drawPauseOverlay() { 
@@ -638,6 +623,11 @@ function drawScoreScreen() {
 }
 
 function mousePressed() { 
+    userStartAudio(); // Unlocks the suspended audio context! 
+    if (song && !song.isPlaying()) { 
+        song.play(); 
+    }
+
     // Handle Song Menu Clicks 
     if (gameState === 'select') { 
         for (let i = 0; i < trackData.length; i++) { 

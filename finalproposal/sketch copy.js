@@ -1,10 +1,20 @@
 let songs = [];
 let amplitudeMeter; 
 let fft;
+let cachedWavePixels = []; // Cache background shapes for high performance
+let videoGimme, videoWoman, videoSurvive; 
+let videos = [];
+
+// Custom visual thresholds for each song [Gimme, Woman, Survive] 
+let trackSettings = [ 
+    { threshold: 45, dim: 0.48, gridSize: 24 }, // Gimme: High cutoff to fix lag + extra dimming 
+    { threshold: 35, dim: 0.62, gridSize: 20 }, // Woman: Medium cutoff + dimmed background 
+    { threshold: 20, dim: 0.70, gridSize: 16 } // Survive: Original settings (already dark) 
+];
 
 // Define custom timing & settings for each track 
 let trackData = [ 
-    { title: "Gimme! Gimme! Gimme!", file: "assets/gimme.mp3", bpm: 120, offset: 1.1, p1End: 18, totalEnd: 34 }, 
+    { title: "Gimme! Gimme! Gimme!", file: "assets/gimme.mp3", bpm: 120, offset: 1.1, p1End: 17.5, totalEnd: 45 }, 
     { title: "More Than A Woman", file: "assets/woman.mp3", bpm: 128, offset: 0.8, p1End: 9, totalEnd: 30 }, 
     { title: "I Will Survive", file: "assets/survive.mp3", bpm: 110, offset: 1.5, p1End: 23, totalEnd: 40 } 
 ];
@@ -40,9 +50,29 @@ async function setup() {
     ]);
  
     amplitudeMeter = new p5.Amplitude(); 
-    fft = new p5.FFT(32);
+    // fft = new p5.FFT(32);
+    fft = new p5.FFT(64);
 
     handImg = await loadImage('assets/axon');
+
+    // Create offscreen video element (small buffer for fast performance)
+    videoGimme = createVideo(['assets/gimme_video.mp4']); 
+    videoGimme.size(80, 60); 
+    videoGimme.hide(); 
+    videoGimme.volume(0); 
+    
+    videoWoman = createVideo(['assets/woman_video.mp4']); 
+    videoWoman.size(80, 60); 
+    videoWoman.hide(); 
+    videoWoman.volume(0); 
+
+    videoSurvive = createVideo(['assets/survive_video.mp4']); 
+    videoSurvive.size(80, 60); 
+    videoSurvive.hide(); // Hide raw HTML video element 
+    videoSurvive.volume(0); // Mute video audio so song audio plays
+
+    // Match array index to your song list! 
+    videos = [videoGimme, videoWoman, videoSurvive]; 
 }
 
 function windowResized() { 
@@ -70,6 +100,17 @@ function startTrack(index) {
     activeRippleP1.active = false; 
     activeRipple.active = false;
     generateBeatSchedule(); 
+
+    // SWITCH VIDEO BACKGROUND FOR THIS TRACK 
+    for (let v of videos) { 
+        if (v) v.pause(); // Pause all other videos 
+    } 
+    
+    let currentVideo = videos[currentTrackIndex]; 
+    if (currentVideo) { 
+        currentVideo.time(0); // Rewind active video to 0s 
+        currentVideo.loop(); // Start active video looping 
+    }
 
     userStartAudio(); 
     song.play(); 
@@ -126,7 +167,7 @@ function draw() {
     // Centered Radial FFT Visualizer (Synesthetic Background Layer) 
     if (fft && (gameState === 'playing' || gameState === 'paused')) { 
         let spectrum = fft.analyze(); 
-        drawRadialFFT(spectrum, level);
+        drawVideoWaveformBackground();
     }
 
     // Spawn notes from noteSchedule based on song time 
@@ -146,48 +187,6 @@ function draw() {
     } else if (gameState === 'score') { 
         drawScoreScreen();
     } 
-}
-
-function drawRadialFFT(spectrum, level) { 
-    push(); 
-    // Center visualizer directly in middle of screen behind rhythm lanes 
-    translate(width / 2, height / 2 - 20); 
-    colorMode(HSB, 360, 100, 100, 100); 
-    let numPoints = spectrum.length; 
-    let baseRadius = (70 + level * 90) * visualScale; 
-
-    // Expanding Concentric Audio Rings (Pulse to Loudness Beats) 
-    noFill(); 
-    for (let r = 1; r <= 3; r++) { 
-        let ringSize = baseRadius * (0.6 + r * 0.45) + (level * 80 * r); 
-        let ringAlpha = map(level, 0, 0.5, 20, 80) / r; 
-        stroke((visualHue + r * 20) % 360, 80, 100, ringAlpha); 
-        strokeWeight(2 + level * 5); 
-        circle(0, 0, ringSize); 
-    }
-    
-    // Soft Glowing Core 
-    fill(visualHue, 70, 95, 25); 
-    noStroke(); 
-    circle(0, 0, baseRadius * 1.6);
-
-    // Dramatic Radial Frequency Bars 
-    for (let i = 0; i < numPoints; i++) { 
-        let angle = map(i, 0, numPoints, 0, TWO_PI); 
-        // Dramatic height mapping reacting to sound & visualScale 
-        let ampLen = map(spectrum[i], 0, 255, 15, 180) * visualScale; 
-
-        let x1 = baseRadius * cos(angle); 
-        let y1 = baseRadius * sin(angle); 
-        let x2 = (baseRadius + ampLen) * cos(angle); 
-        let y2 = (baseRadius + ampLen) * sin(angle); 
-
-        let rayHue = (visualHue + i * (360 / numPoints)) % 360; 
-        stroke(rayHue, 85, 100, 75); 
-        strokeWeight(5 + level * 8); 
-        line(x1, y1, x2, y2); 
-    } 
-    pop(); 
 }
 
 function drawDiscoBall() { 
@@ -477,7 +476,7 @@ function drawLanesAndNotes(level, t, phaseTitle, targetTime) {
 
         fill(0, 255, 200); 
         circle(laneX, n.y, 30); 
-        n.y += n.speed; 
+        n.y += n.speed * (deltaTime / 16.66); 
         if (n.y > height) { 
             notes.splice(i, 1); 
         } 
@@ -487,6 +486,102 @@ function drawLanesAndNotes(level, t, phaseTitle, targetTime) {
     textSize(20); 
     textAlign(LEFT, TOP); 
     text("Score: " + score, 20, 60); 
+}
+
+function drawVideoWaveformBackground() { 
+    background(10, 8, 20); 
+
+    // Declare currentVideo at the top so the entire function can see it! 
+    let currentVideo = (videos && videos.length > 0) ? videos[currentTrackIndex] : null; 
+    // If no video is available yet, stop early to avoid crashing draw() 
+    if (!currentVideo) return;
+    
+    // Get waveform array (-1 to 1) 
+    let wave = fft.waveform(); 
+
+    // Grab settings for the active track 
+    let config = trackSettings[currentTrackIndex] || { threshold: 25, dim: 0.5 };
+
+    // CONNECT TO YOUR TRACKDATA ARRAY! 
+    let currentTrack = (typeof trackData !== 'undefined' && trackData) ? trackData[currentTrackIndex] : null; 
+    
+    // Safely grab phase timing (defaults to 30s if loading) 
+    let phase1EndTime = (currentTrack && currentTrack.p1End) ? currentTrack.p1End : 30; 
+    let currentTime = 0; 
+    if (song && song.isPlaying()) { 
+        currentTime = (typeof song.currentTime === 'number') ? song.currentTime : (millis() - songStartTime) / 1000; 
+    }
+    
+    // Single, clean Phase 2 color setup 
+    let isPhase2 = currentTime >= phase1EndTime; 
+    let themeColor = isPhase2 ? color(255, 0, 180) : color(255, 255, 255);
+    
+    /// Only process pixels every 2nd frame to keep notes lag-free at 60 FPS! 
+    if (frameCount % 2 === 0 && currentVideo.width > 0) {
+        currentVideo.loadPixels(); 
+        cachedWavePixels = []; // Reset frame cache
+        
+        if (currentVideo.pixels && currentVideo.pixels.length > 0) {
+            let gridSize = config.gridSize; 
+            
+            for (let y = 0; y < height; y += gridSize) { 
+                for (let x = 0; x < width; x += gridSize) {
+                    
+                    // Map screen coordinates back to small video pixel space 
+                    let vidX = floor(map(x, 0, width, 0, currentVideo.width)); 
+                    let vidY = floor(map(y, 0, height, 0, currentVideo.height)); 
+                    let pixelIndex = (vidY * currentVideo.width + vidX) * 4; 
+                    
+                    let r = currentVideo.pixels[pixelIndex]; 
+                    let g = currentVideo.pixels[pixelIndex + 1]; 
+                    let b = currentVideo.pixels[pixelIndex + 2]; 
+                    
+                    // Grayscale brightness with boosted contrast 
+                    let brightnessVal = (r + g + b) / 3; 
+                    
+                    // Skip pixels based on this track's custom threshold! 
+                    if (brightnessVal < config.threshold) continue;
+                    
+                    // Determine corresponding waveform height for this column (X) 
+                    let waveIndex = floor(map(x, 0, width, 0, wave.length)); 
+                    let targetWaveY = map(wave[waveIndex], -1, 1, height * 0.25, height * 0.75); 
+                    
+                    // Check if this grid node is near the waveform height 
+                    let isWavePixel = abs(y - targetWaveY) < gridSize * 1.2; 
+                    
+                    cachedWavePixels.push({ 
+                        x: x, 
+                        y: y, 
+                        isWave: isWavePixel, 
+                        bright: brightnessVal 
+                    }); 
+                } 
+            } 
+        }
+    }   
+    
+    // Render tiles with dynamic Phase 2 pink hue 
+    noStroke(); 
+    for (let i = 0; i < cachedWavePixels.length; i++) { 
+        let p = cachedWavePixels[i]; 
+        
+        if (p.isWave) { 
+            // Waveform pulse line (White in P1, Hot Pink in P2) 
+            fill(themeColor); 
+            rect(p.x, p.y, 14, 14, 3); 
+        } else { 
+            let bVal = p.bright * config.dim; 
+            
+            if (isPhase2) { 
+                //Phase 2: Hot pink video pixel tint (High Red, Low Green, Med-High Blue) 
+                fill(bVal, bVal * 0.25, bVal * 0.75); 
+            } else { 
+                // Phase 1: Standard video brightness 
+                fill(bVal); 
+            } 
+            rect(p.x, p.y, 13, 13, 2);
+        }
+    }
 }
 
 function drawPauseOverlay() { 
