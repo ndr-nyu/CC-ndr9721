@@ -596,6 +596,32 @@ function drawPauseOverlay() {
     textAlign(CENTER, CENTER); 
     textSize(36); 
     text("⏸ GAME PAUSED ⏸ \n Press SPACE to Resume", width / 2, height / 2); 
+
+    // BUTTON BOUNDS: "Return to Song Select" 
+    let btnX = width / 2 - 120; 
+    let btnY = height / 2 + 20; 
+    let btnW = 240; 
+    let btnH = 45;
+
+    // Hover effect: Brightens when mouse moves over the button! 
+    let isHovered = (mouseX > btnX && mouseX < btnX + btnW && mouseY > btnY && mouseY < btnY + btnH); 
+    push(); 
+    if (isHovered) { 
+        fill(255, 0, 180); // Hot Pink glow on hover! cursor(HAND); 
+    } else { 
+        fill(40, 30, 60); // Deep violet default state 
+        cursor(ARROW); 
+    } 
+    stroke(255, 100); 
+    strokeWeight(2); 
+    rect(btnX, btnY, btnW, btnH, 8); // Rounded button corners 
+
+    // Button Label 
+    fill(255); 
+    noStroke(); 
+    textSize(16); 
+    text("EXIT TO SONG MENU", width / 2, btnY + btnH / 2);
+    pop();
     pop();
 }
 
@@ -626,6 +652,20 @@ function mousePressed() {
     userStartAudio(); // Unlocks the suspended audio context! 
     if (song && !song.isPlaying()) { 
         song.play(); 
+    }
+
+    // Pause Menu Button Click 
+    if (gameState === 'paused') { 
+        let btnX = width / 2 - 120; 
+        let btnY = height / 2 + 20; 
+        let btnW = 240; 
+        let btnH = 45; 
+        
+        if (mouseX > btnX && mouseX < btnX + btnW && mouseY > btnY && mouseY < btnY + btnH) { 
+            if (song && song.isPlaying()) song.stop(); 
+            gameState = 'select'; 
+            return; 
+        } 
     }
 
     // Handle Song Menu Clicks 
@@ -693,7 +733,7 @@ function keyPressed() {
             let n = notes[i]; 
             let matchedKey = lanes[n.lane]; 
 
-            if (key.toLowerCase() === matchedKey && abs(n.y - targetY) < 30) { 
+            if (key.toLowerCase() === matchedKey && abs(n.y - targetY) < 45) { 
                 score += 10; 
 
                 // Pulse background spectrum scale and shift hue on hit 
