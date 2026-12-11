@@ -37,13 +37,19 @@ let activeRipple = { x: 0, active: false, size: 0 }; // Visual burst for Phase 2
 let visualHue = 180; 
 let visualScale = 1.0;
 
+let synth;
 let practiceNotes = [];
+let practicePitches = [329.63, 392.00, 440.00, 523.25]; // E4, G4, A4, C5 (Warm & Sweet!)
 let handImg;
 let bgBuffer; // Global offscreen background layer
 
 async function setup() {
     createCanvas(windowWidth, windowHeight);
     bgBuffer = createGraphics(width, height); // Create offscreen graphics layer
+
+    synth = new p5.Oscillator('sine'); 
+    synth.amp(0); // Silent start volume 
+    synth.start(); // Keep running continuously
 
     songs = await Promise.all([ 
         loadSound(trackData[0].file), 
@@ -52,7 +58,6 @@ async function setup() {
     ]);
  
     amplitudeMeter = new p5.Amplitude(); 
-    // fft = new p5.FFT(32);
     fft = new p5.FFT(64);
 
     handImg = await loadImage('assets/axon');
@@ -79,6 +84,23 @@ async function setup() {
 
 function windowResized() { 
     resizeCanvas(windowWidth, windowHeight); 
+}
+
+function playPracticeSound(laneIndex) { 
+    userStartAudio(); // Ensure Web Audio context is active! 
+    if (typeof synth !== 'undefined' && synth) { 
+        let freqToPlay = practicePitches[laneIndex] || 329.63; 
+
+        synth.freq(freqToPlay); 
+
+        // Quick attack (ramp to 0.25 volume in 0.02s) 
+        synth.amp(0.25, 0.02);
+        
+        // Smooth decay (fade volume to 0 over 0.3s without stopping the synth!) 
+        setTimeout(() => { 
+            synth.amp(0, 0.3); 
+        }, 30); 
+    }
 }
 
 function startTrack(index) { 
@@ -313,8 +335,11 @@ function drawPracticeTutorial(level) {
     let keyCodes = [65, 83, 68, 70]; 
     
     // Spawn slow practice notes periodically 
-    if (frameCount % 45 === 0) { 
-        practiceNotes.push({ lane: floor(random(4)), y: 80 }); 
+    if (frameCount % 60 === 0) { 
+        practiceNotes.push({ 
+            lane: floor(random(4)), 
+            y: 80 
+        }); 
     } 
     
     // Draw Target Lines & Light Up Keys on Key Down 
@@ -347,13 +372,28 @@ function drawPracticeTutorial(level) {
         
         fill(255, 220, 0); 
         circle(laneX, n.y, 28); 
-        n.y += 3.5; // Slow practice speed 
+        n.y += 5.0; // Moderate practice speed 
         
         // Clear notes off screen 
         if (n.y > height) { 
             practiceNotes.splice(i, 1); 
         } 
     } 
+
+    // DRAW WHITE PRACTICE RIPPLE (P1 VIBE) 
+    if (activeRippleP1 && activeRippleP1.active) { 
+        push(); // Save styling 
+        noFill(); 
+        stroke(255, 255, 255, 220); // Pure white ripple stroke 
+        strokeWeight(4); 
+        ellipse(activeRippleP1.x, height - 90, activeRippleP1.size, activeRippleP1.size); 
+        
+        activeRippleP1.size += 10; // Expand circle radius 
+        if (activeRippleP1.size > 200) { 
+            activeRippleP1.active = false; // Reset ripple when expanded 
+        } 
+        pop(); // Restore canvas state 
+    }
     
     // Prompt to start main game 
     fill(255); 
@@ -387,6 +427,34 @@ function drawSongSelectionScreen() {
         textSize(18); 
         text(`${trackData[i].title} (${trackData[i].bpm} BPM)`, width / 2, btnY); 
     } 
+
+    // DRAW TUTORIAL BUTTON (Bottom-Left Corner) 
+    let tutBtnX = 30; 
+    let tutBtnY = height - 65; 
+    let tutBtnW = 170; 
+    let tutBtnH = 42;
+
+    let isTutHovered = (mouseX > tutBtnX && mouseX < tutBtnX + tutBtnW && mouseY > tutBtnY && mouseY < tutBtnY + tutBtnH); 
+    
+    push(); 
+    if (isTutHovered) { 
+        fill(255, 0, 180); // Hot pink hover glow! 
+        cursor(HAND); 
+    } else { 
+        fill(40, 30, 60); // Deep violet default 
+    } 
+    stroke(255, 100); 
+    strokeWeight(2); 
+    rect(tutBtnX, tutBtnY, tutBtnW, tutBtnH, 8); 
+        
+    // Button text 
+    fill(255); 
+    noStroke(); 
+    textAlign(CENTER, CENTER); 
+    textSize(14); 
+    text("📖 VIEW TUTORIAL", tutBtnX + tutBtnW / 2, tutBtnY + tutBtnH / 2); 
+    pop();
+        
 }
 
 function updateNoteSpawning(t) { 
@@ -670,6 +738,18 @@ function mousePressed() {
 
     // Handle Song Menu Clicks 
     if (gameState === 'select') { 
+
+        // Check if Tutorial Button was clicked 
+        let tutBtnX = 30; 
+        let tutBtnY = height - 65; 
+        let tutBtnW = 170; 
+        let tutBtnH = 42; 
+        
+        if (mouseX > tutBtnX && mouseX < tutBtnX + tutBtnW && mouseY > tutBtnY && mouseY < tutBtnY + tutBtnH) { 
+            gameState = 'tutorial_axon'; // Re-open tutorial sequence! 
+            return; 
+        }
+
         for (let i = 0; i < trackData.length; i++) { 
             let btnY = 180 + i * 90; 
             if (mouseX > width / 2 - 180 && mouseX < width / 2 + 180 && mouseY > btnY - 30 && mouseY < btnY + 30) { 
@@ -701,9 +781,37 @@ function keyPressed() {
         return; 
     } 
     
-    if (gameState === 'tutorial_practice' && key === ' ') { 
-        gameState = 'select'; 
-        return; 
+    if (gameState === 'tutorial_practice') { 
+        // Pressing SPACE exits practice mode safely 
+        if (key === ' ') { 
+            practiceNotes = []; // Clear array
+            gameState = 'select'; 
+            return; 
+        } 
+        
+        // Pressing lane keys hits practice notes with synth sound & white ripples! 
+        let targetY = height - 90; 
+        let laneKeys = ['a', 's', 'd', 'f'];
+
+        for (let i = practiceNotes.length - 1; i >= 0; i--) { 
+            let n = practiceNotes[i]; 
+            let matchedKey = laneKeys[n.lane]; 
+
+            if (matchedKey && key.toLowerCase() === matchedKey && abs(n.y - targetY) < 45) { 
+                // Play lightweight synth blip 
+                playPracticeSound(n.lane); 
+                // Spawn Phase 1 White Ripple 
+                activeRippleP1 = { 
+                    x: (width / 5) * (n.lane + 1), 
+                    active: true, 
+                    size: 15 
+                }; 
+                
+                practiceNotes.splice(i, 1); // Remove hit note 
+                break; 
+            } 
+        } 
+        return; // Stop here so it doesn't run the main game pause logic! 
     }
     
     // Toggle Pause Feature 
@@ -740,7 +848,7 @@ function keyPressed() {
                 visualScale += 0.25; 
                 visualHue = (visualHue + 25) % 360; 
                 
-                // ⚪ PHASE 1 TRIGGER: Activates white ripple during 0s to p1End 
+                // PHASE 1 TRIGGER: Activates white ripple during 0s to p1End 
                 if (t < track.p1End) { 
                     activeRippleP1 = { 
                         x: (width / 5) * (n.lane + 1), 
@@ -749,7 +857,7 @@ function keyPressed() {
                     }; 
                 } 
                 
-                // 🌸 PHASE 2 TRIGGER: Activates pink burst during p1End to totalEnd 
+                // PHASE 2 TRIGGER: Activates pink burst during p1End to totalEnd 
                 else if (t >= track.p1End && t <= track.totalEnd) { 
                     activeRipple = { 
                         x: (width / 5) * (n.lane + 1), 
