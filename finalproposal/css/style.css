@@ -11,3 +11,9 @@ body {
     min-height: 100vh;
     background: #f0f0f0;
 }
+
+@font-face {
+    font-family: "cooper-black-std", serif;
+    font-weight: 400;
+    font-style: normal;
+}

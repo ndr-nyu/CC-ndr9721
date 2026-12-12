@@ -43,9 +43,15 @@ let practicePitches = [329.63, 392.00, 440.00, 523.25]; // E4, G4, A4, C5 (Warm 
 let handImg;
 let bgBuffer; // Global offscreen background layer
 
+let discoSparkles = []; 
+let numSparkles = 55;
+
 async function setup() {
     createCanvas(windowWidth, windowHeight);
     bgBuffer = createGraphics(width, height); // Create offscreen graphics layer
+
+    await document.fonts.ready;
+    textFont('"cooper-black-std", serif'); // Custom font for retro disco vibe
 
     synth = new p5.Oscillator('sine'); 
     synth.amp(0); // Silent start volume 
@@ -166,7 +172,7 @@ function draw() {
 
     // Title Screen: 70s Disco Ball Effect 
     if (gameState === 'title') { 
-        drawDiscoBall(); 
+        drawSubtleDiscoBackground(); 
         drawTitleScreen(); 
         return; 
     } 
@@ -183,7 +189,7 @@ function draw() {
     
     // Song Selection Screen 
     if (gameState === 'select') { 
-        drawDiscoBall(); 
+        drawSubtleDiscoBackground(); 
         drawSongSelectionScreen(); 
         return; 
     }
@@ -213,34 +219,112 @@ function draw() {
     } 
 }
 
-function drawDiscoBall() { 
-    push(); 
-    translate(width / 2, 120); 
+// function drawDiscoBall() { 
+//     push(); 
+//     translate(width / 2, 120); 
     
-    // Soft outer glow 
-    fill(255, 255, 255, 15); 
-    noStroke(); 
-    circle(0, 0, 180 + sin(frameCount * 0.05) * 10); 
+//     // Soft outer glow 
+//     fill(255, 255, 255, 15); 
+//     noStroke(); 
+//     circle(0, 0, 180 + sin(frameCount * 0.05) * 10); 
     
-    // Main ball body 
-    fill(180, 190, 210, 60); 
-    stroke(255, 100); 
-    strokeWeight(1); 
-    circle(0, 0, 140);
+//     // Main ball body 
+//     fill(180, 190, 210, 60); 
+//     stroke(255, 100); 
+//     strokeWeight(1); 
+//     circle(0, 0, 140);
 
-    // Rotating specular facets 
-    let t = frameCount * 0.02; 
-    for (let x = -60; x <= 60; x += 20) { 
-        for (let y = -60; y <= 60; y += 20) { 
-            if (dist(0, 0, x, y) < 65) { 
-                let spark = sin(t + x + y) * 120 + 135; 
-                fill(spark, spark, 255, 80); 
-                rect(x - 6, y - 6, 12, 12, 2); 
-            } 
-        } 
+//     // Rotating specular facets 
+//     let t = frameCount * 0.02; 
+//     for (let x = -60; x <= 60; x += 20) { 
+//         for (let y = -60; y <= 60; y += 20) { 
+//             if (dist(0, 0, x, y) < 65) { 
+//                 let spark = sin(t + x + y) * 120 + 135; 
+//                 fill(spark, spark, 255, 80); 
+//                 rect(x - 6, y - 6, 12, 12, 2); 
+//             } 
+//         } 
+//     } 
+    
+//     pop(); 
+// }
+
+function initDiscoSparkles() { 
+    discoSparkles = []; 
+    for (let i = 0; i < numSparkles; i++) { 
+        discoSparkles.push({ 
+            x: random(width), 
+            y: random(height), 
+            size: random(3, 9), // Small, delicate dots 
+            speedY: random(-0.6, -0.2), 
+            swaySpeed: random(0.01, 0.03),
+            pulseOffset: random(1000) // Unique twinkle timing 
+        }); 
+    } 
+}
+
+function drawSubtleDiscoBackground() { 
+    push(); 
+    
+    // Deep Midnight Blue / Violet Club Wash 
+    background(14, 10, 26); 
+    
+    // Initialize array if empty or screen resizes 
+    if (discoSparkles.length === 0) { 
+        initDiscoSparkles(); 
     } 
     
+    // SOFT ROTATING LIGHT BEAMS (Emitters from top-center disco ball location) 
+    push(); 
+    translate(width / 2, -40); // Position pivot at top center 
+    noStroke(); 
+
+    let numRays = 5; 
+    for (let r = 0; r < numRays; r++) { 
+        // Slow beam rotation over time 
+        let angle = (frameCount * 0.004) + (r * TWO_PI / numRays); 
+        let rayWidth = 0.18; // Beam spread width 
+        
+        // Faint translucent pink/purple light beam (Alpha 10 stays super subtle!) 
+        fill(255, 200, 255, 10); 
+        arc(0, 0, width * 2.2, height * 2.2, angle - rayWidth, angle + rayWidth); 
+    } 
     pop(); 
+    
+    // FLOATING & SWAYING LIGHT SPECKS 
+    for (let i = 0; i < discoSparkles.length; i++) { 
+        let s = discoSparkles[i]; 
+        
+        // Horizontal sway mimics a rotating disco ball sphere 
+        let sway = sin(frameCount * s.swaySpeed + s.pulseOffset) * 1.5; 
+        s.x += sway; 
+        
+        // Twinkling opacity pulse 
+        let twinkleAlpha = map(sin(frameCount * 0.04 + s.pulseOffset), -1, 1, 30, 180); 
+        
+        // Shimmer colors: Cyan, Magenta, and Warm White 
+        let colorPicker = sin(frameCount * 0.01 + s.pulseOffset); 
+        if (colorPicker > 0.3) { 
+            fill(0, 240, 255, twinkleAlpha); // Soft Cyan 
+        } else if (colorPicker < -0.3) { 
+            fill(255, 120, 220, twinkleAlpha); // Soft Magenta 
+        } else { 
+            fill(255, 250, 230, twinkleAlpha); // Warm Gold-White 
+        } 
+        
+        noStroke(); 
+        circle(s.x, s.y, s.size); 
+        
+        // Drift upward 
+        s.y += s.speedY; 
+        
+        // Reset when floating off top edge 
+        if (s.y < 0) { 
+            s.y = height; s.x = random(width); 
+        } 
+    }
+    
+    pop();  
 }
 
 function drawTitleScreen() { 
