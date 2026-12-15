@@ -40,33 +40,48 @@ let visualScale = 1.0;
 let synth;
 let practiceNotes = [];
 let practicePitches = [329.63, 392.00, 440.00, 523.25]; // E4, G4, A4, C5 (Warm & Sweet!)
+let practiceHits = 0; // Global hit tracker for practice mode
 let handImg;
 let bgBuffer; // Global offscreen background layer
+let fontsReady = false;
 
 let discoSparkles = []; 
-let numSparkles = 55;
+let numSparkles = 65;
+let discoRotation = 0; // Continuous motor angle
 
 async function setup() {
     createCanvas(windowWidth, windowHeight);
     bgBuffer = createGraphics(width, height); // Create offscreen graphics layer
+    frameRate(60); // Lock frame rate to 60 FPS for consistent animation speed
 
-    await document.fonts.ready;
-    textFont('"cooper-black-std", serif'); // Custom font for retro disco vibe
+    // Preload custom font to eliminate FOUT (font flash) 
+    try { 
+        await document.fonts.load('16px "cooper-black-std"'); 
+        await document.fonts.ready; 
+    } catch (e) { 
+        console.log("Font load fallback:", e); 
+    } 
+    textFont('"cooper-black-std", serif'); // Set font globally 
+    fontsReady = true; // Gate unlock for draw()
 
     synth = new p5.Oscillator('sine'); 
     synth.amp(0); // Silent start volume 
     synth.start(); // Keep running continuously
 
-    songs = await Promise.all([ 
-        loadSound(trackData[0].file), 
-        loadSound(trackData[1].file), 
-        loadSound(trackData[2].file) 
-    ]);
- 
     amplitudeMeter = new p5.Amplitude(); 
     fft = new p5.FFT(64);
 
-    handImg = await loadImage('assets/axon');
+    try {
+        songs = await Promise.all([ 
+            loadSound(trackData[0].file), 
+            loadSound(trackData[1].file), 
+            loadSound(trackData[2].file) 
+        ]);
+
+        handImg = await loadImage('assets/axon');
+    } catch (err) {
+        console.log("Media loading error:", err); 
+    }
 
     // Create offscreen video element (small buffer for fast performance)
     videoGimme = createVideo(['assets/gimme_video.mp4']); 
@@ -86,10 +101,13 @@ async function setup() {
 
     // Match array index to your song list! 
     videos = [videoGimme, videoWoman, videoSurvive]; 
+
+    initDiscoSparkles();
 }
 
 function windowResized() { 
     resizeCanvas(windowWidth, windowHeight); 
+    initDiscoSparkles(); // Re-spreads sparkles for new canvas width/height
 }
 
 function playPracticeSound(laneIndex) { 
@@ -160,6 +178,12 @@ function generateBeatSchedule() {
 }
 
 function draw() {
+    // Hold off drawing text until the font is 100% ready (Prevents FOUT!) 
+    if (!fontsReady) { 
+        background(12, 8, 24); // Clean dark club wash while waiting 
+        return; 
+    }
+
     let track = trackData[currentTrackIndex]; 
     let level = amplitudeMeter ? amplitudeMeter.getLevel() : 0; 
     let t = (gameState === 'playing' && song && song.isPlaying()) ? (millis() - songStartTime) / 1000 : 0; 
@@ -219,47 +243,17 @@ function draw() {
     } 
 }
 
-// function drawDiscoBall() { 
-//     push(); 
-//     translate(width / 2, 120); 
-    
-//     // Soft outer glow 
-//     fill(255, 255, 255, 15); 
-//     noStroke(); 
-//     circle(0, 0, 180 + sin(frameCount * 0.05) * 10); 
-    
-//     // Main ball body 
-//     fill(180, 190, 210, 60); 
-//     stroke(255, 100); 
-//     strokeWeight(1); 
-//     circle(0, 0, 140);
-
-//     // Rotating specular facets 
-//     let t = frameCount * 0.02; 
-//     for (let x = -60; x <= 60; x += 20) { 
-//         for (let y = -60; y <= 60; y += 20) { 
-//             if (dist(0, 0, x, y) < 65) { 
-//                 let spark = sin(t + x + y) * 120 + 135; 
-//                 fill(spark, spark, 255, 80); 
-//                 rect(x - 6, y - 6, 12, 12, 2); 
-//             } 
-//         } 
-//     } 
-    
-//     pop(); 
-// }
-
 function initDiscoSparkles() { 
     discoSparkles = []; 
     for (let i = 0; i < numSparkles; i++) { 
         discoSparkles.push({ 
-            x: random(width), 
-            y: random(height), 
-            size: random(3, 9), // Small, delicate dots 
-            speedY: random(-0.6, -0.2), 
-            swaySpeed: random(0.01, 0.03),
-            pulseOffset: random(1000) // Unique twinkle timing 
-        }); 
+            angleOffset: random(TWO_PI), // 360-degree placement around the ball 
+            y: random(height * 0.08, height * 0.92), // Wall height 
+            radius: random(width * 0.35, width * 0.65), // Sweep width across room 
+            size: random(4, 9), 
+            tilt: random(-0.12, 0.12), // Slight arc curvature on walls 
+            hueType: floor(random(3)) // 0: Cyan, 1: Magenta, 2: Gold/White 
+        });
     } 
 }
 
@@ -267,64 +261,68 @@ function drawSubtleDiscoBackground() {
     push(); 
     
     // Deep Midnight Blue / Violet Club Wash 
-    background(14, 10, 26); 
+    background(12, 8, 24); 
     
     // Initialize array if empty or screen resizes 
     if (discoSparkles.length === 0) { 
         initDiscoSparkles(); 
     } 
+
+    // SPIN THE DISCO MOTOR IN ONE DIRECTION 
+    discoRotation += 0.002;
     
     // SOFT ROTATING LIGHT BEAMS (Emitters from top-center disco ball location) 
     push(); 
-    translate(width / 2, -40); // Position pivot at top center 
+    translate(width / 2, -30); // Position pivot at top center 
     noStroke(); 
 
-    let numRays = 5; 
+    let numRays = 6; 
     for (let r = 0; r < numRays; r++) { 
-        // Slow beam rotation over time 
-        let angle = (frameCount * 0.004) + (r * TWO_PI / numRays); 
-        let rayWidth = 0.18; // Beam spread width 
+        let rayAngle = discoRotation + (r * TWO_PI / numRays); 
+        let rayWidth = 0.14; 
         
-        // Faint translucent pink/purple light beam (Alpha 10 stays super subtle!) 
-        fill(255, 200, 255, 10); 
-        arc(0, 0, width * 2.2, height * 2.2, angle - rayWidth, angle + rayWidth); 
-    } 
+        fill(255, 200, 255, 12); // Soft ambient beam 
+        arc(0, 0, width * 2.4, height * 2.4, rayAngle - rayWidth, rayAngle + rayWidth); }
     pop(); 
     
-    // FLOATING & SWAYING LIGHT SPECKS 
-    for (let i = 0; i < discoSparkles.length; i++) { 
-        let s = discoSparkles[i]; 
-        
-        // Horizontal sway mimics a rotating disco ball sphere 
-        let sway = sin(frameCount * s.swaySpeed + s.pulseOffset) * 1.5; 
-        s.x += sway; 
-        
-        // Twinkling opacity pulse 
-        let twinkleAlpha = map(sin(frameCount * 0.04 + s.pulseOffset), -1, 1, 30, 180); 
-        
-        // Shimmer colors: Cyan, Magenta, and Warm White 
-        let colorPicker = sin(frameCount * 0.01 + s.pulseOffset); 
-        if (colorPicker > 0.3) { 
-            fill(0, 240, 255, twinkleAlpha); // Soft Cyan 
-        } else if (colorPicker < -0.3) { 
-            fill(255, 120, 220, twinkleAlpha); // Soft Magenta 
-        } else { 
-            fill(255, 250, 230, twinkleAlpha); // Warm Gold-White 
-        } 
-        
-        noStroke(); 
-        circle(s.x, s.y, s.size); 
-        
-        // Drift upward 
-        s.y += s.speedY; 
-        
-        // Reset when floating off top edge 
-        if (s.y < 0) { 
-            s.y = height; s.x = random(width); 
-        } 
-    }
+   // CONTINUOUS 3D LIGHT SPOTS SWEEPING ACROSS THE ROOM 
+   let centerX = width / 2; 
+   
+   for (let i = 0; i < discoSparkles.length; i++) { 
+    let s = discoSparkles[i]; 
     
-    pop();  
+    // Total angle = motor rotation + unique spot angle 
+    let currentAngle = discoRotation + s.angleOffset; 
+    
+    // Horizontal position derived from 360-degree rotation (cos) 
+    let spotX = centerX + cos(currentAngle) * s.radius; 
+    
+    // Slight downward latitude curve as spots sweep around the room 
+    let spotY = s.y + sin(currentAngle) * (s.radius * s.tilt); 
+    
+    // Depth factor (sin > 0 means spot is sweeping across the front room wall) 
+    let depthFactor = sin(currentAngle); 
+    
+    // Only draw spots when they sweep through the visible front hemisphere! 
+    if (depthFactor > -0.2) { 
+        let alphaVal = map(depthFactor, -0.2, 1, 10, 210); 
+        let displaySize = map(depthFactor, -0.2, 1, s.size * 0.5, s.size * 1.3); 
+        
+        // Shimmer color selection 
+        if (s.hueType === 0) { 
+            fill(0, 240, 255, alphaVal); // Electric Cyan 
+        } else if (s.hueType === 1) { 
+            fill(255, 110, 220, alphaVal); // Hot Pink 
+        } else { 
+            fill(255, 250, 220, alphaVal); // Warm Gold-White 
+        } 
+        noStroke(); 
+        circle(spotX, spotY, displaySize); 
+    } 
+}
+    
+pop();  
+
 }
 
 function drawTitleScreen() { 
@@ -348,7 +346,7 @@ function drawAxonTutorial() {
     textAlign(CENTER, CENTER); 
     fill(255, 220, 0); 
     textSize(width > 600 ? 28 : 22); // Responsive text size
-    text("🪩 HAND POSITION: A, S, D, F 🪩", width / 2, 50); 
+    text("INSTRUCTIONS", width / 2, 50); 
     
     // Draw your reference hand image in the center 
     if (handImg) { 
@@ -399,7 +397,7 @@ function drawAxonTutorial() {
     noStroke(); 
     fill(200, 240, 255); 
     textSize(18); 
-    text("Rest your left hand on A, S, D, and F! \n Press ANY KEY to open Practice Sandbox ➔", width / 2, height - 45); 
+    text("Place your left hand on the keys: A, S, D, and F! \n Press ANY KEY to continue ➔", width / 2, height - 45); 
     pop();
 }
 
@@ -411,12 +409,15 @@ function drawPracticeTutorial(level) {
 
     textAlign(CENTER, CENTER); 
     fill(0, 255, 200); 
-    textSize(22); 
-    text("🎯 PRACTICE SANDBOX: Try pressing A, S, D, and F!", width / 2, 40); 
+    textSize(width > 600 ? 28 : 22); // Responsive text size 
+    text("PRACTICE MODE", width / 2, 40); 
     
     let targetY = height - 90; 
     let keyLabels = ['A', 'S', 'D', 'F']; 
     let keyCodes = [65, 83, 68, 70]; 
+
+    // Safety array check 
+    if (!practiceNotes) practiceNotes = [];
     
     // Spawn slow practice notes periodically 
     if (frameCount % 60 === 0) { 
@@ -478,11 +479,24 @@ function drawPracticeTutorial(level) {
         } 
         pop(); // Restore canvas state 
     }
+
+    // Show glowing transition prompt after 10 successful hits! 
+    if (practiceHits >= 10) { 
+        fill(0, 240, 255); // Neon cyan 
+        textSize(18); 
+        text("Great job! Press SPACEBAR when you're ready for the main stage ➔", width / 2, height - 35); 
+    } else { 
+        fill(180); 
+        textSize(18); 
+        text("Press SPACEBAR at any time to continue", width / 2, height - 35); 
+    }
+
+    
     
     // Prompt to start main game 
-    fill(255); 
-    textSize(18); 
-    text("Press SPACEBAR when ready to Select Track! 🎶", width / 2, height - 35); 
+    // fill(255); 
+    // textSize(18); 
+    // text("Press SPACEBAR when ready to Select Track ➔", width / 2, height - 35); 
     pop(); 
 }
 
@@ -890,6 +904,10 @@ function keyPressed() {
                     active: true, 
                     size: 15 
                 }; 
+
+                // Increment global hit counter & log to console 
+                practiceHits++; 
+                console.log("Current practice hits:", practiceHits); // Watch this in browser console
                 
                 practiceNotes.splice(i, 1); // Remove hit note 
                 break; 
