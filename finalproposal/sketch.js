@@ -761,7 +761,7 @@ function drawPauseOverlay() {
     fill(255); 
     textAlign(CENTER, CENTER); 
     textSize(36); 
-    text("⏸ GAME PAUSED ⏸ \n Press SPACE to Resume", width / 2, height / 2); 
+    text("⏸ GAME PAUSED ⏸ \n Press SPACE to Resume", width / 2, height / 2 - 70); 
 
     // BUTTON BOUNDS: "Return to Song Select" 
     let btnX = width / 2 - 120; 
@@ -797,7 +797,7 @@ function drawScoreScreen() {
     fill(255); 
     textAlign(CENTER, CENTER); 
     textSize(32); 
-    text(`🎉 STAGE COMPLETE! 🎉 \n Final Score: ${score}`, width / 2, height / 2); 
+    text(`STAGE COMPLETE! \n Final Score: ${score}`, width / 2, height / 2 - 70); 
 
     // Return Button 
     let btnY = height / 2 + 50; 
@@ -811,7 +811,7 @@ function drawScoreScreen() {
     noStroke(); 
     fill(255); 
     textSize(18); 
-    text("🔄 CHOOSE ANOTHER SONG", width / 2, btnY);
+    text("CHOOSE ANOTHER SONG", width / 2, btnY);
 }
 
 function mousePressed() { 
