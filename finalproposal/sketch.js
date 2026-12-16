@@ -88,16 +88,22 @@ async function setup() {
     videoGimme.size(80, 60); 
     videoGimme.hide(); 
     videoGimme.volume(0); 
+    videoGimme.elt.muted = true;
+    videoGimme.elt.playsInline = true;
     
     videoWoman = createVideo(['assets/woman_video.mp4']); 
     videoWoman.size(80, 60); 
     videoWoman.hide(); 
     videoWoman.volume(0); 
+    videoWoman.elt.muted = true;
+    videoWoman.elt.playsInline = true;
 
     videoSurvive = createVideo(['assets/survive_video.mp4']); 
     videoSurvive.size(80, 60); 
     videoSurvive.hide(); // Hide raw HTML video element 
     videoSurvive.volume(0); // Mute video audio so song audio plays
+    videoSurvive.elt.muted = true;
+    videoSurvive.elt.playsInline = true;
 
     // Match array index to your song list! 
     videos = [videoGimme, videoWoman, videoSurvive]; 
@@ -107,6 +113,9 @@ async function setup() {
 
 function windowResized() { 
     resizeCanvas(windowWidth, windowHeight); 
+    if (bgBuffer) {
+        bgBuffer.resizeCanvas(windowWidth, windowHeight);
+    }
     initDiscoSparkles(); // Re-spreads sparkles for new canvas width/height
 }
 
@@ -128,12 +137,15 @@ function playPracticeSound(laneIndex) {
 }
 
 function startTrack(index) { 
-    if (song && song.isPlaying()) { 
+    if (song) { 
         song.stop(); 
+        song.paused = false;
     }
     
     currentTrackIndex = index; 
     song = songs[currentTrackIndex]; 
+    song.stop();
+    song.paused = false; // Workaround for p5.sound stop() leaving paused=true
     song.amp(0.8); 
     
     // Connect analyzer to selected song 
@@ -147,6 +159,7 @@ function startTrack(index) {
     visualHue = 180;
     activeRippleP1.active = false; 
     activeRipple.active = false;
+    if (bgBuffer) bgBuffer.background(10, 8, 20);
     generateBeatSchedule(); 
 
     // SWITCH VIDEO BACKGROUND FOR THIS TRACK 
@@ -530,7 +543,7 @@ function drawSongSelectionScreen() {
     let tutBtnX = 30; 
     let tutBtnY = height - 65; 
     let tutBtnW = 170; 
-    let tutBtnH = 42;
+    let tutBtnH = 42; 
 
     let isTutHovered = (mouseX > tutBtnX && mouseX < tutBtnX + tutBtnW && mouseY > tutBtnY && mouseY < tutBtnY + tutBtnH); 
     
@@ -688,6 +701,9 @@ function drawVideoWaveformBackground() {
     
     /// Only process pixels every 2nd frame to keep notes lag-free at 60 FPS! 
     if (frameCount % 2 === 0 && currentVideo.width > 0) {
+        // Keep video dimensions locked to the 80x60 sample canvas even if Chrome re-fires loadedmetadata
+        currentVideo.width = 80;
+        currentVideo.height = 60;
         currentVideo.loadPixels(); 
         // cachedWavePixels = []; // Reset frame cache
         
@@ -697,7 +713,7 @@ function drawVideoWaveformBackground() {
             let gridSize = config.gridSize; 
             
             for (let y = 0; y < height; y += gridSize) { 
-                for (let x = 0; x < width; x += gridSize) {
+                for (let x = 0; x < width; x += gridSize) { 
                     
                     // Map screen coordinates back to small video pixel space 
                     let vidX = floor(map(x, 0, width, 0, currentVideo.width)); 
@@ -767,7 +783,7 @@ function drawPauseOverlay() {
     let btnX = width / 2 - 120; 
     let btnY = height / 2 + 20; 
     let btnW = 240; 
-    let btnH = 45;
+    let btnH = 45; 
 
     // Hover effect: Brightens when mouse moves over the button! 
     let isHovered = (mouseX > btnX && mouseX < btnX + btnW && mouseY > btnY && mouseY < btnY + btnH); 
@@ -816,9 +832,6 @@ function drawScoreScreen() {
 
 function mousePressed() { 
     userStartAudio(); // Unlocks the suspended audio context! 
-    if (song && !song.isPlaying()) { 
-        song.play(); 
-    }
 
     // Pause Menu Button Click 
     if (gameState === 'paused') { 
@@ -828,7 +841,13 @@ function mousePressed() {
         let btnH = 45; 
         
         if (mouseX > btnX && mouseX < btnX + btnW && mouseY > btnY && mouseY < btnY + btnH) { 
-            if (song && song.isPlaying()) song.stop(); 
+            if (song) {
+                song.stop();
+                song.paused = false;
+            }
+            for (let v of videos) {
+                if (v) v.pause();
+            }
             gameState = 'select'; 
             return; 
         } 
@@ -861,7 +880,13 @@ function mousePressed() {
     if (gameState === 'score') { 
         let btnY = height / 2 + 50; 
         if (mouseX > width / 2 - 140 && mouseX < width / 2 + 140 && mouseY > btnY - 25 && mouseY < btnY + 25) { 
-            if (song && song.isPlaying()) song.stop(); 
+            if (song) {
+                song.stop();
+                song.paused = false;
+            }
+            for (let v of videos) {
+                if (v) v.pause();
+            }
             gameState = 'select'; 
         } 
     } 
@@ -922,10 +947,12 @@ function keyPressed() {
         
         if (gameState === 'playing') { 
             song.pause(); 
+            if (videos[currentTrackIndex]) videos[currentTrackIndex].pause();
             pauseOffset = millis() - songStartTime; 
             gameState = 'paused'; 
         } else if (gameState === 'paused') { 
             song.play(); 
+            if (videos[currentTrackIndex]) videos[currentTrackIndex].loop();
             songStartTime = millis() - pauseOffset; 
             gameState = 'playing'; 
         }
@@ -936,7 +963,7 @@ function keyPressed() {
     if (gameState === 'playing' && song && song.isPlaying()) { 
         let track = trackData[currentTrackIndex];
         let t = (millis() - songStartTime) / 1000; 
-        let targetY = height - 80;
+        let targetY = height - 80; 
         
         // Phase 1: Key hits on falling notes (0 to 18s) 
         for (let i = notes.length - 1; i >= 0; i--) { 
@@ -970,6 +997,6 @@ function keyPressed() {
                 
                 notes.splice(i, 1);
             } 
-        }
+        } 
     } 
 }
